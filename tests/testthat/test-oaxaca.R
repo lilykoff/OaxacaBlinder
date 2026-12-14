@@ -794,3 +794,4 @@ test_that("EXs are correct", {
   testthat::expect_equal(EX_a_auto, EX_a_manual)
   testthat::expect_equal(EX_b_auto, EX_b_manual)
 })
+

@@ -641,18 +641,31 @@ get_bootstraps <- function(formula,
                            group_b_val,
                            decomp_estimands,
                            conf_probs = conf_probs,
-                           weights = NULL) {
+                           weights = NULL,
+                           bootstrap_method = "resample",
+                           strata = NULL,
+                           psu = NULL) {
+  draw_sample <-
+    make_bootstrap_sampler(data, bootstrap_method, weights, strata, psu)
+
+  # Hadamard BRR has a fixed number of replicates set by the design
+  n_reps <- attr(draw_sample, "n_replicates")
+  if (!is.null(n_reps)) {
+    if (!is.null(n_bootstraps) && n_bootstraps != n_reps) {
+      message(
+        "Hadamard BRR uses ", n_reps,
+        " replicates; `n_bootstraps` is ignored."
+      )
+    }
+    n_bootstraps <- n_reps
+  }
+
   # Run the bootstraps
   runs_all <- replicate(
     n_bootstraps,
     simplify = FALSE,
     {
-      idx <- sample.int(
-        n = nrow(data),
-        size = nrow(data),
-        replace = TRUE
-      )
-      sample_data <- data[idx, ]
+      sample_data <- draw_sample()
       decomp <- calc_decomp(
         formula,
         sample_data,
@@ -811,14 +824,34 @@ calc_decomp <- function(formula,
 #'   calculate decomposition. \code{NULL}, the default, auto-selects the higher
 #'   value or second factor level.
 #' @param n_bootstraps Bootstrap repetitions to use when calculating standard
-#'   errors.
+#'   errors. Ignored for \code{bootstrap_method = "brr_hadamard"}, whose number
+#'   of replicates is fixed by the design.
 #' @param conf_probs CI boundaries for bootstrapped standard errors.
 #' @param weights \code{NULL} (the default) for an unweighted decomposition, or
 #'   a string naming a numeric column of \code{data} containing (e.g. survey)
 #'   weights. Weights are used in the group and pooled regressions, in the
-#'   group means of the covariates, and in the outcome gap. Bootstrap
-#'   resampling (if requested) resamples rows and carries their weights along;
-#'   it does not account for complex survey designs.
+#'   group means of the covariates, and in the outcome gap. With the default
+#'   \code{bootstrap_method = "resample"}, bootstrapping resamples rows and
+#'   carries their weights along; it does not account for complex survey
+#'   designs (see \code{bootstrap_method}).
+#' @param bootstrap_method How to draw bootstrap replicates:
+#'   \itemize{
+#'     \item \code{"resample"} (the default): ordinary bootstrap that resamples
+#'       rows with replacement.
+#'     \item \code{"brr_hadamard"}: balanced repeated replication using the
+#'       columns of a Hadamard matrix. Within each stratum one of the two PSUs is
+#'       kept in each replicate and its weights are doubled. The replicates are
+#'       balanced and deterministic, and their number is the order of the
+#'       Hadamard matrix (e.g. 16 for 15 strata) rather than
+#'       \code{n_bootstraps}. Requires exactly two PSUs in every stratum.
+#'     \item \code{"brr_random"}: BRR with a randomly chosen PSU kept in each
+#'       stratum for each of \code{n_bootstraps} replicates. Noisier than the
+#'       Hadamard version for the same number of replicates.
+#'   }
+#'   Both BRR methods require \code{weights}, \code{strata}, and \code{psu}.
+#' @param strata,psu Strings naming the columns of \code{data} that identify the
+#'   sampling strata and primary sampling units; required for the BRR methods.
+#'   PSU labels may repeat across strata.
 #'
 #' @return A list with elements \code{overall}, \code{varlevel}, \code{gaps},
 #'   \code{meta}, and \code{bootstraps}, which can be queried with
@@ -854,9 +887,13 @@ OaxacaBlinderDecomp <-
            viewpoint_group = NULL,
            n_bootstraps = NULL,
            conf_probs = c(.025, .975),
-           weights = NULL) {
+           weights = NULL,
+           bootstrap_method = c("resample", "brr_hadamard", "brr_random"),
+           strata = NULL,
+           psu = NULL) {
     dataset_name <- deparse(substitute(data))
     input_data <- data
+    bootstrap_method <- match.arg(bootstrap_method)
 
     if (!is.null(weights)) {
       stopifnot(
@@ -869,6 +906,22 @@ OaxacaBlinderDecomp <-
       )
     }
 
+    if (bootstrap_method != "resample") {
+      is_col <- function(x) {
+        is.character(x) && length(x) == 1 && x %in% names(data)
+      }
+      stopifnot(
+        "BRR requires `weights`" = !is.null(weights),
+        "BRR requires `strata` to be the name of a column in `data`" =
+          is_col(strata),
+        "BRR requires `psu` to be the name of a column in `data`" =
+          is_col(psu)
+      )
+      stopifnot(
+        "`strata` and `psu` should not contain missing values" =
+          !anyNA(data[[strata]]) && !anyNA(data[[psu]])
+      )
+    }
 
     group_vals <- choose_viewpoint_group(input_data, formula, viewpoint_group)
     pooled_formula <- build_model_formulas(formula)$fml_reg
@@ -892,6 +945,9 @@ OaxacaBlinderDecomp <-
       formula_components = parse_formula(formula),
       dataset_name = dataset_name,
       weights = weights,
+      bootstrap_method = bootstrap_method,
+      strata = strata,
+      psu = psu,
       data = input_data
     )
 
@@ -912,7 +968,8 @@ OaxacaBlinderDecomp <-
         )
     )
 
-    if (!is.null(n_bootstraps)) {
+    # Hadamard BRR has a fixed number of replicates, so n_bootstraps is optional
+    if (!is.null(n_bootstraps) || bootstrap_method == "brr_hadamard") {
       bootstrap_results <- get_bootstraps(
         formula,
         data,
@@ -923,7 +980,10 @@ OaxacaBlinderDecomp <-
         group_b_val = group_vals$group_b_val,
         decomp_estimands = decomp_estimands,
         conf_probs = conf_probs,
-        weights = weights
+        weights = weights,
+        bootstrap_method = bootstrap_method,
+        strata = strata,
+        psu = psu
       )
       decomp$results$bootstraps <- bootstrap_results
     }
@@ -931,4 +991,3 @@ OaxacaBlinderDecomp <-
     class(decomp$results) <- "OaxacaBlinderDecomp"
     decomp$results
   }
-

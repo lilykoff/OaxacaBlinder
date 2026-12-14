@@ -5,6 +5,10 @@ print.OaxacaBlinderDecomp <- function(x) {
   cat("\nType:", x$meta$type)
   cat("\nFormula:", x$meta$formula)
   cat("\nData:", x$meta$dataset_name)
+  bm <- x$meta$bootstrap_method
+  if (!is.null(bm) && bm != "resample") {
+    cat("\nBootstrap Type:", bm)
+  }
   if (!is.null(x$meta$weights)) {
     cat("\nWeights:", x$meta$weights)
   }

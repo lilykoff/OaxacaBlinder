@@ -13,7 +13,10 @@ OaxacaBlinderDecomp(
   viewpoint_group = NULL,
   n_bootstraps = NULL,
   conf_probs = c(0.025, 0.975),
-  weights = NULL
+  weights = NULL,
+  bootstrap_method = c("resample", "brr_hadamard", "brr_random"),
+  strata = NULL,
+  psu = NULL
 )
 }
 \arguments{
@@ -36,16 +39,38 @@ calculate decomposition. \code{NULL}, the default, auto-selects the higher
 value or second factor level.}
 
 \item{n_bootstraps}{Bootstrap repetitions to use when calculating standard
-errors.}
+errors. Ignored for \code{bootstrap_method = "brr_hadamard"}, whose number
+of replicates is fixed by the design.}
 
 \item{conf_probs}{CI boundaries for bootstrapped standard errors.}
 
 \item{weights}{\code{NULL} (the default) for an unweighted decomposition, or
 a string naming a numeric column of \code{data} containing (e.g. survey)
 weights. Weights are used in the group and pooled regressions, in the
-group means of the covariates, and in the outcome gap. Bootstrap
-resampling (if requested) resamples rows and carries their weights along;
-it does not account for complex survey designs.}
+group means of the covariates, and in the outcome gap. With the default
+\code{bootstrap_method = "resample"}, bootstrapping resamples rows and
+carries their weights along; it does not account for complex survey
+designs (see \code{bootstrap_method}).}
+
+\item{bootstrap_method}{How to draw bootstrap replicates:
+\itemize{
+  \item \code{"resample"} (the default): ordinary bootstrap that resamples
+    rows with replacement.
+  \item \code{"brr_hadamard"}: balanced repeated replication using the
+    columns of a Hadamard matrix. Within each stratum one of the two PSUs is
+    kept in each replicate and its weights are doubled. The replicates are
+    balanced and deterministic, and their number is the order of the
+    Hadamard matrix (e.g. 16 for 15 strata) rather than
+    \code{n_bootstraps}. Requires exactly two PSUs in every stratum.
+  \item \code{"brr_random"}: BRR with a randomly chosen PSU kept in each
+    stratum for each of \code{n_bootstraps} replicates. Noisier than the
+    Hadamard version for the same number of replicates.
+}
+Both BRR methods require \code{weights}, \code{strata}, and \code{psu}.}
+
+\item{strata, psu}{Strings naming the columns of \code{data} that identify the
+sampling strata and primary sampling units; required for the BRR methods.
+PSU labels may repeat across strata.}
 }
 \value{
 A list with elements \code{overall}, \code{varlevel}, \code{gaps},
